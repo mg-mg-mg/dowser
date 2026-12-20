@@ -25,7 +25,9 @@ export function evaluateObjectives(state) {
       land = objective;
       continue;
     }
-    if (objective && !objective.done) {
+    if (objective?.id === 'streak') {
+      objective.done = streakSatisfied(mission);
+    } else if (objective && !objective.done) {
       const met = objective.id === 'village'
         ? stoppedOnRunway && state.landing && Number.isFinite(damage) && damage <= villageLimit
         : conditionMet(objective.id, mission, plane);
@@ -61,6 +63,11 @@ import { waterKindAt } from '../world/terrain.js';
 
 const checkpoints = { runway: createPineRunway(), saddle: createAshcrownRange().saddle };
 
+export function streakSatisfied(mission) {
+  const last3 = Array.isArray(mission?.recentHits) ? mission.recentHits.slice(-3) : [];
+  return last3.length === 3 && new Set(last3).size === 3;
+}
+
 function conditionMet(id, mission, plane) {
   const zones = mission.fireZones ?? [];
   switch (id) {
@@ -74,8 +81,6 @@ function conditionMet(id, mission, plane) {
       const { x, z, passRadius } = checkpoints.saddle;
       return plane?.grounded === false && Math.hypot(plane.x - x, plane.z - z) <= passRadius;
     }
-    case 'streak':
-      return (mission.streakZones?.length ?? 0) >= 3;
     case 'drop':
     case 'f1':
     case 'f2':

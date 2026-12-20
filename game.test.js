@@ -47,7 +47,7 @@ const dt = 1 / 60,
     ['feather_landing', state => { state.landing.sink = 1.51; }],
     ['fuel_saver', state => { state.plane.fuel = 36.99; }],
     ['undamaged', state => { state.plane.hull = 124; }],
-    ['triple_strike', state => { state.mission.streak = 2; }],
+    ['triple_strike', state => { state.mission.recentHits[1] = 'F6c'; }],
   ];
 
 function near(actual, expected, tolerance = 1e-9) {
@@ -529,31 +529,79 @@ function flightContext(radio = []) {
   }, { get: (target, key) => target[key] ?? (() => {}) });
 }
 
-for (const [sequence, expectedStreak] of [
-  [[0, 1, null, 2, 2, 2], ['F6c']],
-  [[0, 1, 2], ['F6a', 'F6b', 'F6c']],
+for (const [sequence, expectedHits, done] of [
+  [[0, 1, 2], ['F6a', 'F6b', 'F6c'], true],
+  [[0, 1, null, 2, 2, 2], ['F6c', 'F6c', 'F6c'], false],
+  [[0, 1, 1, 2], ['F6a', 'F6b', 'F6b', 'F6c'], false],
+  [[0, 1, 2, null], [], false],
 ]) {
-  test(`Last Stand tracks distinct burning fronts for ${sequence.map(i => ['F6a', 'F6b', 'F6c'][i] ?? 'MISS').join(' → ')}`, () => {
+  test(`Last Stand checks the latest three hits for ${sequence.map(i => ['F6a', 'F6b', 'F6c'][i] ?? 'MISS').join(' → ')}`, () => {
     const state = flightScene(5);
     const ctx = flightContext();
     const { mission, plane } = state;
+    for (const zone of mission.fireZones) zone.intensity = 1;
     for (const index of sequence) {
       const { x, z } = mission.fireZones[index] ?? { x: 0, z: 0 };
-      plane.tankRelease.push({ elapsed: 1, t: 1, impactX: x, impactZ: z, q: 0.5 });
+      plane.tankRelease.push({ elapsed: 1, t: 1, impactX: x + 20, impactZ: z, q: 0.5 });
       runFirefightingSortie(ctx, state, neutral, 0);
     }
-    assert.deepEqual(mission.streakZones, expectedStreak);
-    assert.equal(mission.streak, expectedStreak.length);
-    assert.equal(mission.objectives[0].done, expectedStreak.length === 3);
+    assert.equal(mission.objectives[0].done, done);
+    assert.deepEqual(mission.recentHits, expectedHits);
+    assert.equal(mission.streak, expectedHits.length);
   });
 }
 
-test('Last Stand treats a missing streak zone list as empty', () => {
+test('Last Stand treats missing recent hits as empty and rechecks the objective', () => {
   const state = sortieState(5);
   state.mission.streak = 3;
+  state.mission.objectives[0].done = true;
   for (const zone of state.mission.fireZones) zone.hits = 1;
   assert.equal(evaluateObjectives(state).earned, 0);
 });
+
+test('Last Stand caps recent hits and ignores hits on a contained front', () => {
+  const state = flightScene(5);
+  const ctx = flightContext();
+  const { mission, plane } = state;
+  const [zone] = mission.fireZones;
+  mission.recentHits = Array(8).fill('F6b');
+  mission.streak = 8;
+  for (let hit = 0; hit < 2; hit++) {
+    plane.tankRelease.push({ elapsed: 1, t: 1, impactX: zone.x, impactZ: zone.z, q: 0.5 });
+    runFirefightingSortie(ctx, state, neutral, 0);
+  }
+  assert.equal(zone.contained, true);
+  assert.deepEqual(mission.recentHits, [...Array(7).fill('F6b'), zone.id]);
+  assert.equal(mission.streak, 8);
+});
+
+for (const duringRollout of [false, true]) {
+  test(`hull depletion ${duringRollout ? 'during rollout' : 'on hard touchdown'} fails the sortie`, () => {
+    const state = flightScene(0, {
+      x: 1100, y: runway.y + 0.01, V: 40, psi: 90, theta: -4.4, hull: duringRollout ? 16 : 15,
+    });
+    const ctx = flightContext();
+    state.mission.objectives[0].done = state.mission.objectives[1].done = true;
+    const progress = structuredClone(state.progress);
+    runFirefightingSortie(ctx, state, { ...neutral, pitchGoal: -4.4 }, dt);
+    assert.equal(state.landing?.hard, true);
+    if (duringRollout) {
+      assert.equal(state.scene, 'touchdown');
+      assert.equal(state.plane.hull, 1);
+      assert.equal(state.outcome, null);
+      Object.assign(state.plane, { V: 1.05, hull: 4 * dt, temp: 115 });
+      runFirefightingSortie(ctx, state, { ...neutral, brake: true }, dt);
+      assert.ok(state.plane.V <= 1);
+    }
+    assert.equal(state.plane.hull, 0);
+    assert.deepEqual(state.outcome, {
+      success: false, failReason: 'HULL FAILURE', score: 0, grade: 'F', credits: 0, medals: [],
+    });
+    runFirefightingSortie(ctx, state, neutral, 1.2);
+    assert.equal(state.scene, 'result');
+    assert.deepEqual(state.progress, progress);
+  });
+}
 
 test('SCOOP shows readiness or a blocker in the radio and expires after three seconds', () => {
   const radio = [];
@@ -577,6 +625,7 @@ for (const [index, limit] of [[3, 30], [5, 50]]) {
     const state = flightScene(index, { x: 900, y: 80 });
     const { mission } = state;
     for (const objective of mission.objectives) objective.done = !['village', 'land'].includes(objective.id);
+    if (index === 5) mission.recentHits = mission.fireZones.map(({ id }) => id);
     mission.village.damage = limit;
     runFirefightingSortie(flightContext(), state, neutral, 0);
     assert.ok(mission.landingAdvisory);
@@ -594,7 +643,7 @@ function medalState() {
   state.outcome = { success: true };
   state.mission.fireZones[0].intensity = 0.05;
   state.mission.stats.drops = 1;
-  state.mission.streak = 3;
+  state.mission.recentHits = ['F6a', 'F6b', 'F6c'];
   return state;
 }
 
@@ -736,7 +785,7 @@ test('cover curtain lands at the F1 ring centre', () => {
   near(nextDrop.z, ring.z + gz * elapsed);
 });
 
-test('cover DROP READY lights for the falling curtain and clears when it lands', () => {
+test('DROP READY lights only when a new drop is possible and aimed inside the hit radius', () => {
   const state = prepareShotState('cover', 19);
   let lamp;
   const ctx = new Proxy({
@@ -745,12 +794,36 @@ test('cover DROP READY lights for the falling curtain and clears when it lands',
       if (x === 455 && y === 625) lamp = this.fillStyle;
     },
   }, { get: (target, key) => target[key] ?? (() => {}) });
-  drawPilotHUD(ctx, state);
-  assert.equal(lamp, '#FFD17A');
-  const [curtain] = state.plane.tankRelease;
-  curtain.elapsed = curtain.t;
+  const { plane, mission } = state;
+  const [curtain] = plane.tankRelease;
+  const [zone] = mission.fireZones;
+  const aimed = { ...plane, x: curtain.x0, z: curtain.z0, tankRelease: [], water: 0.25 };
+  const ground = sampleTerrainHeight(aimed.x, aimed.z);
+  for (const [overrides, expected] of [
+    [{ tankRelease: [curtain] }, '#465361'],
+    [{ tankRelease: [{ ...curtain, elapsed: curtain.t }] }, '#FFD17A'],
+    [{ water: 0.249 }, '#465361'],
+    [{ stalled: true }, '#465361'],
+    [{ grounded: true }, '#465361'],
+    [{ V: 43.69 }, '#465361'],
+    [{ V: 64.31 }, '#465361'],
+    [{ y: ground + 29.99 }, '#465361'],
+    [{ y: ground + 90.01 }, '#465361'],
+    [{ y: ground + 30, V: 43.7 }, '#FFD17A'],
+    [{ y: ground + 90, V: 64.3 }, '#FFD17A'],
+  ]) {
+    Object.assign(plane, aimed, overrides);
+    const { x, z } = predictDropPoint(plane, sampleRidgeWind(state));
+    Object.assign(zone, { x, z });
+    drawPilotHUD(ctx, state);
+    assert.equal(lamp, expected, JSON.stringify(overrides));
+  }
+  zone.x += 44;
   drawPilotHUD(ctx, state);
   assert.equal(lamp, '#465361');
+  plane.refits.nozzle = 1;
+  drawPilotHUD(ctx, state);
+  assert.equal(lamp, '#FFD17A');
 });
 
 test('a point ahead at camera height projects to the horizontal centre with pitch offset', () => {

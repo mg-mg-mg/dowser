@@ -15,11 +15,12 @@ export function awardFlightMedals(state) {
     feather_landing: Number.isFinite(sink) && sink <= 1.5,
     fuel_saver: plane && predictReturnFuel(state).rawReserve >= 25,
     undamaged: Number.isFinite(plane?.hull) && plane.hull === plane.maxHull,
-    triple_strike: mission?.def?.index === 5 && mission.streak >= 3,
+    triple_strike: mission?.def?.index === 5 && streakSatisfied(mission),
   };
   return MEDAL_CATALOG.filter(({ id }) => earned[id]);
 }
 
+import { streakSatisfied } from './objectives.js';
 import { predictReturnFuel } from './reserve.js';
 
 export const MEDAL_CATALOG = [
@@ -28,5 +29,5 @@ export const MEDAL_CATALOG = [
   { id: 'feather_landing', name: 'FEATHER LANDING', desc: 'Touch down at 1.5 m/s sink or less' },
   { id: 'fuel_saver', name: 'FUEL SAVER', desc: 'Finish with at least 25% return reserve' },
   { id: 'undamaged', name: 'UNDAMAGED', desc: 'Land with full hull' },
-  { id: 'triple_strike', name: 'TRIPLE STRIKE', desc: 'Finish Last Stand with a streak of at least 3' },
+  { id: 'triple_strike', name: 'TRIPLE STRIKE', desc: 'Finish Last Stand with the last three hits on different fronts' },
 ];

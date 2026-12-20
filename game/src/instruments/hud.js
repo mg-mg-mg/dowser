@@ -127,12 +127,9 @@ const runway = createPineRunway();
 function warningRow(ctx, { plane, mission }, wind, perf, reserve) {
   const { cream, teal, orange, crimson } = COLORS;
   const impact = predictDropPoint(plane, wind);
-  const insideZone = (x, z) => mission.fireZones.some(zone =>
-    Math.hypot(x - zone.x, z - zone.z) <= 40 + perf.dropRadiusBonus);
-  const predictionInside = impact.inWindow && insideZone(impact.x, impact.z);
-  const curtainImpactInside = plane.tankRelease?.some(({ elapsed, t, impactX, impactZ }) =>
-    elapsed < t && insideZone(impactX, impactZ));
-  const ready = predictionInside || curtainImpactInside;
+  const zone = impact.inWindow && nearest(impact, mission.fireZones);
+  const ready = zone && Math.hypot(impact.x - zone.x, impact.z - zone.z) <= 40 + perf.dropRadiusBonus
+    && plane.water >= 0.25 && !plane.stalled && !plane.tankRelease?.some(({ elapsed, t }) => elapsed < t);
   const scooping = plane.scooping || scoopLakeWater({ ...plane }, { pitchGoal: 0 }, 0).filling;
   panel(ctx, 300, 594, 440, 40);
   const lamps = [

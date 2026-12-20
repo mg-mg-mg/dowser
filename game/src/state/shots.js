@@ -11,7 +11,7 @@ export function prepareShotState(shotName, seed = 19) {
   const mission = {
     def, fireZones, village: { x, z, damage: 0 },
     objectives: def.objectives.map(objective => ({ ...objective, done: false })),
-    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0, streakZones: [],
+    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0, recentHits: [],
     stats: { drops: 0, hits: 0, misses: 0, perfects: 0, scoops: 0, pondScoop: false },
     landingAdvisory: null, failed: null,
   };
@@ -109,7 +109,7 @@ function setResult(state, zone) {
   Object.assign(zone, { contained: impact.contained, hits: 1, lastResult: impact.result });
   Object.assign(mission.stats, { drops: 1, hits: 1, perfects: 1 });
   mission.streak = mission.bestStreak = 1;
-  mission.streakZones.push(zone.id);
+  mission.recentHits.push(zone.id);
   mission.timeLeft = 96;
   const { score, grade, credits } = evaluateObjectives(state);
   state.scene = 'result';

@@ -95,7 +95,7 @@ export function startSortie(state, index) {
   state.mission = {
     def, fireZones, village: { x, z, damage: 0 },
     objectives: def.objectives.map(objective => ({ ...objective, done: false })),
-    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0, streakZones: [],
+    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0, recentHits: [],
     stats: { drops: 0, hits: 0, misses: 0, perfects: 0, scoops: 0, pondScoop: false },
     landingAdvisory: null, failed: null, message: null,
   };
@@ -227,16 +227,18 @@ function updateFlight(state, input, dt) {
       mission.stats.misses++;
       closest.misses++;
       mission.streak = 0;
-      mission.streakZones = [];
+      mission.recentHits = [];
       message = `MISS ${Math.round(e)} m — re-scoop and try again.`;
     } else {
       mission.stats.hits++;
       closest.hits++;
       if (result === 'PERFECT') mission.stats.perfects++;
       if (wasBurning) {
-        mission.bestStreak = Math.max(mission.bestStreak, ++mission.streak);
-        const streakZones = mission.streakZones ??= [];
-        if (!streakZones.includes(closest.id)) streakZones.push(closest.id);
+        const recentHits = mission.recentHits ??= [];
+        recentHits.push(closest.id);
+        if (recentHits.length > 8) recentHits.shift();
+        mission.streak = recentHits.length;
+        mission.bestStreak = Math.max(mission.bestStreak, mission.streak);
       }
       message = contained && !wasContained ? `Fire line ${closest.id} contained.` : `${result} — ${closest.id}`;
     }
@@ -274,6 +276,7 @@ function updateFlight(state, input, dt) {
   } else if (touchdown) {
     state.landing = { ...touchdown, fuel: plane.fuel };
     if (touchdown.hard) plane.hull = Math.max(0, plane.hull - 15);
+    if (failIfHullDepleted(state)) return;
     state.scene = 'touchdown';
     state.sceneTime = 0;
   }
@@ -299,6 +302,7 @@ function updateTouchdown(state, input, dt) {
   }
   const { plane, progress, mission } = state;
   advancePlane(state, { ...input, throttleDelta: 0, drop: false }, dt);
+  if (failIfHullDepleted(state)) return;
   if (plane.V > 1) {
     if (!runway.isOnRunway(plane.x, plane.z)) {
       state.outcome = failure('OVERRUN');
@@ -325,6 +329,16 @@ function updateTouchdown(state, input, dt) {
 
 function failure(failReason) {
   return { success: false, failReason, score: 0, grade: 'F', credits: 0, medals: [] };
+}
+
+function failIfHullDepleted(state) {
+  if (state.plane.hull <= 0 && !state.outcome) {
+    state.outcome = failure('HULL FAILURE');
+    saveProgress(state);
+    enterResult(state);
+    return true;
+  }
+  return false;
 }
 
 function enterResult(state) {
