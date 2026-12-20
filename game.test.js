@@ -19,6 +19,7 @@ import { evaluateObjectives } from './game/src/missions/objectives.js';
 import { awardFlightMedals, MEDAL_CATALOG } from './game/src/missions/medals.js';
 import { applyAircraftRefit } from './game/src/missions/refit.js';
 import { prepareShotState } from './game/src/state/shots.js';
+import { createGameState, runFirefightingSortie, startSortie } from './game/src/scenes/sortie.js';
 import { createChaseCamera, projectWorldPoint, projectPolyline } from './game/src/art/projection.js';
 import { drawPilotHUD } from './game/src/instruments/hud.js';
 
@@ -131,6 +132,25 @@ test('empty level flight settles near 53 m/s from above and below', () => {
   }
 });
 
+test('full throttle respects the load-dependent airborne speed limit', () => {
+  for (const [water, limit] of [[1, 71.05], [0.5, 74.55], [0, 78.05]]) {
+    const plane = airborne({ throttle: 1, water });
+    for (let tick = 0; tick < 12 * 60; tick++) {
+      assert.equal(stepAircraft(plane, neutral, calm, dt).crash, null);
+      assert.ok(plane.V <= limit, `${water} water load exceeded ${limit} m/s`);
+    }
+    if (water === 0) assert.ok(plane.V > 76);
+  }
+});
+
+test('airborne hull failure emits one crash when overheating depletes hull', () => {
+  const plane = airborne({ hull: 4 * dt, temp: 115 });
+  assert.deepEqual(stepAircraft(plane, neutral, calm, dt).crash, { reason: 'HULL FAILURE' });
+  assert.equal(plane.hull, 0);
+  assert.equal(stepAircraft(plane, neutral, calm, dt).crash, null);
+  assert.equal(stepAircraft(airborne({ hull: 0, grounded: true }), neutral, calm, dt).crash, null);
+});
+
 test('fuel exhaustion prevents climb even with nose-up input', () => {
   const plane = airborne({ fuel: 0, theta: 12, throttle: 1 });
   stepAircraft(plane, { ...neutral, pitchGoal: 12 }, calm, dt);
@@ -182,6 +202,19 @@ test('aircraft heats at high throttle and cools at low throttle', () => {
 
 test('ridge wind is deterministic for a fixed state', () => {
   assert.deepEqual(sampleRidgeWind(windState), sampleRidgeWind(structuredClone(windState)));
+});
+
+test('ridge lift is deterministic, local to the ridge and attenuated near the ground', () => {
+  const state = { ...windState, plane: airborne({ x: 400, z: 550, y: 80 }) };
+  const { x, z } = state.plane;
+  const { windY } = sampleRidgeWind(state);
+  assert.ok(windY > 0);
+  assert.equal(sampleRidgeWind(state).windY, windY);
+  state.plane.z = 0;
+  assert.equal(sampleRidgeWind(state).windY, 0);
+  state.plane.z = z;
+  state.plane.y = sampleTerrainHeight(x, z) + 4;
+  near(sampleRidgeWind(state).windY, windY * 4 / 25);
 });
 
 test('ground effect attenuates horizontal wind below 25 m AGL', () => {
@@ -479,20 +512,80 @@ test('Night Containment fails permanently above 30 percent village damage', () =
   assert.equal(evaluateObjectives(state).failed, 'VILLAGE LOST');
 });
 
-test('Last Stand requires three hits in the current streak and a hit on every front', () => {
+function flightScene(index, overrides) {
+  const state = createGameState(19);
+  startSortie(state, index);
+  state.scene = 'flight';
+  Object.assign(state.plane, airborne(overrides));
+  return state;
+}
+
+function flightContext(radio = []) {
+  const gradient = () => ({ addColorStop() {} });
+  return new Proxy({
+    createLinearGradient: gradient, createRadialGradient: gradient,
+    measureText: text => ({ width: text.length * 10 }),
+    fillText(text, x, y) { if (x === 29 && (y === 413 || y === 437)) radio.push(text); },
+  }, { get: (target, key) => target[key] ?? (() => {}) });
+}
+
+for (const [sequence, expectedStreak] of [
+  [[0, 1, null, 2, 2, 2], ['F6c']],
+  [[0, 1, 2], ['F6a', 'F6b', 'F6c']],
+]) {
+  test(`Last Stand tracks distinct burning fronts for ${sequence.map(i => ['F6a', 'F6b', 'F6c'][i] ?? 'MISS').join(' → ')}`, () => {
+    const state = flightScene(5);
+    const ctx = flightContext();
+    const { mission, plane } = state;
+    for (const index of sequence) {
+      const { x, z } = mission.fireZones[index] ?? { x: 0, z: 0 };
+      plane.tankRelease.push({ elapsed: 1, t: 1, impactX: x, impactZ: z, q: 0.5 });
+      runFirefightingSortie(ctx, state, neutral, 0);
+    }
+    assert.deepEqual(mission.streakZones, expectedStreak);
+    assert.equal(mission.streak, expectedStreak.length);
+    assert.equal(mission.objectives[0].done, expectedStreak.length === 3);
+  });
+}
+
+test('Last Stand treats a missing streak zone list as empty', () => {
   const state = sortieState(5);
-  const { mission } = state;
-  for (const zone of mission.fireZones.slice(0, 2)) zone.hits = 1;
-  mission.streak = 3;
+  state.mission.streak = 3;
+  for (const zone of state.mission.fireZones) zone.hits = 1;
   assert.equal(evaluateObjectives(state).earned, 0);
-  mission.fireZones[2].hits = 1;
-  mission.streak = 0;
-  assert.equal(evaluateObjectives(state).earned, 0);
-  mission.streak = 2;
-  assert.equal(evaluateObjectives(state).earned, 0);
-  mission.streak = 3;
-  assert.equal(evaluateObjectives(state).earned, 500);
 });
+
+test('SCOOP shows readiness or a blocker in the radio and expires after three seconds', () => {
+  const radio = [];
+  const ctx = flightContext(radio);
+  const state = flightScene(0, { y: 14 });
+  const click = { ...neutral, scoopHint: true };
+  runFirefightingSortie(ctx, state, click, 0);
+  assert.equal(radio.join(' '), 'SCOOP NOW — HOLD 80-105 KT AT 3 M');
+  Object.assign(state.plane, { y: 100, V: 55 });
+  radio.length = 0;
+  runFirefightingSortie(ctx, state, click, 0);
+  assert.equal(radio.join(' '), 'SCOOP: TOO HIGH');
+  runFirefightingSortie(ctx, state, neutral, 2);
+  assert.equal(state.message, 'SCOOP: TOO HIGH');
+  runFirefightingSortie(ctx, state, neutral, 1);
+  assert.equal(state.message, null);
+});
+
+for (const [index, limit] of [[3, 30], [5, 50]]) {
+  test(`${sorties[index].name} shows landing guidance while the village is within its limit`, () => {
+    const state = flightScene(index, { x: 900, y: 80 });
+    const { mission } = state;
+    for (const objective of mission.objectives) objective.done = !['village', 'land'].includes(objective.id);
+    mission.village.damage = limit;
+    runFirefightingSortie(flightContext(), state, neutral, 0);
+    assert.ok(mission.landingAdvisory);
+    assert.equal(mission.objectives.find(({ id }) => id === 'village').done, false);
+    mission.village.damage = limit + 0.01;
+    runFirefightingSortie(flightContext(), state, neutral, 0);
+    assert.equal(mission.landingAdvisory, null);
+  });
+}
 
 function medalState() {
   const state = sortieState(5);
@@ -550,6 +643,15 @@ for (const [id, flag, cost, effect, expected] of [
     assert.deepEqual(progress, { credits: cost - 1, refits: {} });
   });
 }
+
+test('normal game state uses the supplied seed for weather and randomness', () => {
+  const first = createGameState(0);
+  const second = createGameState(0);
+  assert.equal(first.seed, 0);
+  assert.deepEqual(first.weather, second.weather);
+  assert.equal(first.rng(), second.rng());
+  assert.notEqual(first.weather.phase, createGameState(1).weather.phase);
+});
 
 test('same seed and input sequence produce identical positions at every tick', () => {
   function fly(seed) {

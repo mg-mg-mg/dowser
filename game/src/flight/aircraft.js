@@ -11,6 +11,15 @@ export function stepAircraft(plane, input, wind, dt) {
   const engineOn = plane.fuel > 0;
   plane.maxHull ??= perf.maxHull;
   applyThermalDamage(plane, plane.fireZones || [], perf, dt);
+  if (!plane.grounded && plane.hull <= 0) {
+    const crash = plane.hullFailed ? null : { reason: 'HULL FAILURE' };
+    plane.hullFailed = true;
+    return {
+      touchdown: null, crash, stall: null,
+      scoop: { filling: false, full: false, earlyBreak: false, ditch: false, kind: null },
+      drop: { released: null, rejected: null, impacts: [], active: plane.tankRelease },
+    };
+  }
   const heatFactor = 1 - clamp((plane.temp - 105) / 30, 0, 1);
 
   const radians = Math.PI / 180;
@@ -19,7 +28,7 @@ export function stepAircraft(plane, input, wind, dt) {
     const scoopDrag = plane.scooping ? 3.1 : 0;
     const acceleration = (veqPower - plane.V) / 3.2 - 4.0 * Math.sin(plane.theta * radians)
       - 1.1 * (1 - Math.cos(plane.phi * radians)) - scoopDrag;
-    plane.V = clamp(plane.V + acceleration * dt, 16, 82);
+    plane.V = clamp(plane.V + acceleration * dt, 16, perf.vmax);
   }
   const stall = resolveStall(plane, perf, dt);
 

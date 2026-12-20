@@ -1,9 +1,7 @@
 export function scoopLakeWater(plane, input, dt) {
   const kind = waterKindAt(plane.x, plane.z);
   const wasScooping = plane.scooping === true;
-  const filling = !plane.grounded && kind !== null && plane.y - 12 <= 3
-    && plane.V >= 41.2 && plane.V <= 54 && Math.abs(plane.phi) <= 8
-    && !plane.stalled && plane.water < 1;
+  const filling = scoopBlocker(plane, kind) === null;
 
   if (filling) {
     plane.water = Math.min(1, plane.water + dt / 1.2);
@@ -18,3 +16,15 @@ export function scoopLakeWater(plane, input, dt) {
 }
 
 import { waterKindAt } from '../world/terrain.js';
+
+export function scoopBlocker(plane, kind = waterKindAt(plane.x, plane.z)) {
+  if (kind === null) return 'NOT OVER WATER';
+  if (plane.grounded) return 'LIFT OFF';
+  if (!(plane.water < 1)) return 'TANK FULL';
+  if (!(plane.y - 12 <= 3)) return 'TOO HIGH';
+  if (plane.stalled) return 'RECOVER FROM STALL';
+  if (!(plane.V >= 41.2)) return 'TOO SLOW';
+  if (!(plane.V <= 54)) return 'TOO FAST';
+  if (!(Math.abs(plane.phi) <= 8)) return 'LEVEL WINGS';
+  return null;
+}

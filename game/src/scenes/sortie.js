@@ -33,6 +33,7 @@ import { COLORS, drawVolcanicLake } from '../art/landscape.js';
 import { createChaseCamera } from '../art/projection.js';
 import { drawWaterCurtain } from '../art/water.js';
 import { judgeWaterImpact } from '../fire/impact.js';
+import { scoopBlocker } from '../fire/scoop.js';
 import { advanceFireFronts } from '../fire/spread.js';
 import { createPlaneState, stepAircraft } from '../flight/aircraft.js';
 import { sampleRidgeWind } from '../flight/wind.js';
@@ -54,13 +55,12 @@ import { drawLandingDebrief, drawRefitScreen } from './debrief.js';
 const runway = createPineRunway();
 let savedProgress;
 
-export function createGameState() {
+export function createGameState(seed = Date.now() >>> 0) {
   let stored;
   try {
     stored = JSON.parse(savedProgress ?? localStorage.getItem('dowser.progress.v1'));
   } catch {}
-  const seed = Date.now() >>> 0;
-  let rngSeed = seed;
+  let rngSeed = seed >>> 0;
   const rng = () => {
     rngSeed = (Math.imul(rngSeed, 1664525) + 1013904223) >>> 0;
     return rngSeed / 2 ** 32;
@@ -95,14 +95,14 @@ export function startSortie(state, index) {
   state.mission = {
     def, fireZones, village: { x, z, damage: 0 },
     objectives: def.objectives.map(objective => ({ ...objective, done: false })),
-    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0,
+    timeLeft: def.timeLimit, timeLimit: def.timeLimit, streak: 0, bestStreak: 0, streakZones: [],
     stats: { drops: 0, hits: 0, misses: 0, perfects: 0, scoops: 0, pondScoop: false },
     landingAdvisory: null, failed: null, message: null,
   };
   state.plane = createPlaneState(def, state.progress.refits);
   state.plane.fireZones = fireZones;
   state.weather = createMountainWeather(def, state.seed);
-  Object.assign(state, { t: 0, paused: false, sceneTime: 0, landing: null, outcome: null, message: null });
+  Object.assign(state, { t: 0, paused: false, sceneTime: 0, landing: null, outcome: null, message: null, scoopHintTime: 0 });
 }
 
 export function saveProgress(state) {
@@ -203,6 +203,9 @@ function updateScene(state, input, dt) {
 
 function updateFlight(state, input, dt) {
   const { plane, mission, progress } = state;
+  const blocker = input.scoopHint ? scoopBlocker(plane) : null;
+  if (state.scoopHintTime > 0 && (state.scoopHintTime -= dt) <= 0) state.message = null;
+  let message;
   if (input.gear && !plane.grounded) plane.gear = 1 - plane.gear;
   const { drop, scoop, crash, touchdown } = advancePlane(state, input, dt);
   for (const impact of drop.impacts) {
@@ -216,6 +219,7 @@ function updateFlight(state, input, dt) {
     }
     if (!closest) continue;
     const wasContained = closest.contained;
+    const wasBurning = closest.intensity > 0.05;
     const { result, e, contained } = judgeWaterImpact(impact, closest, progress.refits);
     closest.lastResult = result;
     closest.contained = contained;
@@ -223,26 +227,39 @@ function updateFlight(state, input, dt) {
       mission.stats.misses++;
       closest.misses++;
       mission.streak = 0;
-      state.message = `MISS ${Math.round(e)} m — re-scoop and try again.`;
+      mission.streakZones = [];
+      message = `MISS ${Math.round(e)} m — re-scoop and try again.`;
     } else {
       mission.stats.hits++;
       closest.hits++;
       if (result === 'PERFECT') mission.stats.perfects++;
-      mission.bestStreak = Math.max(mission.bestStreak, ++mission.streak);
-      state.message = contained && !wasContained ? `Fire line ${closest.id} contained.` : `${result} — ${closest.id}`;
+      if (wasBurning) {
+        mission.bestStreak = Math.max(mission.bestStreak, ++mission.streak);
+        const streakZones = mission.streakZones ??= [];
+        if (!streakZones.includes(closest.id)) streakZones.push(closest.id);
+      }
+      message = contained && !wasContained ? `Fire line ${closest.id} contained.` : `${result} — ${closest.id}`;
     }
-    mission.message = state.message;
+    mission.message = message;
   }
   if (drop.released) {
     mission.stats.drops++;
-    state.message = 'WATER AWAY';
+    message = 'WATER AWAY';
   }
   if (scoop.filling) {
     mission.stats.scoops++;
     if (scoop.kind === 'pond') mission.stats.pondScoop = true;
   }
-  if (scoop.full) state.message = 'TANK FULL';
-  else if (scoop.earlyBreak) state.message = `EARLY BREAK — ${Math.round(plane.water * 100)}%`;
+  if (scoop.full) message = 'TANK FULL';
+  else if (scoop.earlyBreak) message = `EARLY BREAK — ${Math.round(plane.water * 100)}%`;
+  if (message) {
+    if (state.scoopHintTime > 0 || input.scoopHint) mission.message = message;
+    else state.message = message;
+  }
+  if (input.scoopHint) {
+    state.message = blocker ? `SCOOP: ${blocker}` : 'SCOOP NOW — HOLD 80-105 KT AT 3 M';
+    state.scoopHintTime = 3;
+  }
   advanceFireFronts(mission, dt);
   mission.timeLeft -= dt;
 
@@ -260,7 +277,10 @@ function updateFlight(state, input, dt) {
     state.scene = 'touchdown';
     state.sceneTime = 0;
   }
-  mission.landingAdvisory = mission.objectives.every(({ id, done }) => id === 'land' || done)
+  const { villageMaxDamage, villageSurviveMax } = mission.def.landing;
+  const villageSafe = mission.village.damage <= (villageMaxDamage ?? villageSurviveMax);
+  mission.landingAdvisory = mission.objectives.every(({ id, done }) =>
+    id === 'land' || done || (id === 'village' && villageSafe))
     && runway.distanceToRunway(plane.x, plane.z) <= 1200 ? runway.approachReport(plane) : null;
 }
 

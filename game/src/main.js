@@ -9,9 +9,9 @@ export function startFlightGame() {
   const shot = params.get('shot');
   const seedText = params.get('seed');
   const seed = /^-?\d+$/.test(seedText ?? '') && Number.isSafeInteger(Number(seedText))
-    ? Number(seedText) : 19;
+    ? Number(seedText) : undefined;
   const state = ['cover', 'board', 'scoop', 'result'].includes(shot)
-    ? prepareShotState(shot, seed) : createGameState();
+    ? prepareShotState(shot, seed) : createGameState(seed);
   const neutral = {
     throttleDelta: 0, wheelStep: 0, pitchGoal: 0, bankGoal: 0, rudder: 0,
     brake: false, drop: false, gear: false, confirm: false, pause: false,

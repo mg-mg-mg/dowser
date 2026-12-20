@@ -75,7 +75,7 @@ function conditionMet(id, mission, plane) {
       return plane?.grounded === false && Math.hypot(plane.x - x, plane.z - z) <= passRadius;
     }
     case 'streak':
-      return mission.streak >= 3 && zones.length > 0 && zones.every(zone => zone?.hits >= 1);
+      return (mission.streakZones?.length ?? 0) >= 3;
     case 'drop':
     case 'f1':
     case 'f2':
