@@ -148,7 +148,7 @@ test('airborne hull failure emits one crash when overheating depletes hull', () 
   assert.deepEqual(stepAircraft(plane, neutral, calm, dt).crash, { reason: 'HULL FAILURE' });
   assert.equal(plane.hull, 0);
   assert.equal(stepAircraft(plane, neutral, calm, dt).crash, null);
-  assert.equal(stepAircraft(airborne({ hull: 0, grounded: true }), neutral, calm, dt).crash, null);
+  assert.equal(stepAircraft(airborne({ hull: 0, grounded: true, x: 1100, z: 0 }), neutral, calm, dt).crash, null);
 });
 
 test('fuel exhaustion prevents climb even with nose-up input', () => {
@@ -319,7 +319,7 @@ test('drop prediction matches the actual curtain impact with wind and pitch', ()
 });
 
 for (const [distance, expected, reduction, points] of [
-  [18, 'PERFECT', 0.5, 700],
+  [18, 'PERFECT', 1, 700],
   [18.01, 'HIT', 0.25, 500],
   [40, 'HIT', 0.25, 500],
   [40.01, 'MISS', 0, 0],
@@ -329,10 +329,19 @@ for (const [distance, expected, reduction, points] of [
     assert.deepEqual(judgeWaterImpact({ x: distance, z: 0, q: 0.5 }, zone, {}), {
       e: distance, result: expected, reduction, points, contained: expected === 'PERFECT',
     });
-    assert.equal(zone.intensity, 0.5 - reduction);
+    assert.equal(zone.intensity, Math.max(0, 0.5 - reduction));
     assert.equal(zone.burning, expected !== 'PERFECT');
   });
 }
+
+test('a PERFECT drop contains a fire that has spread to full intensity for a night sortie', () => {
+  const zone = { x: 1660, z: 290, intensity: 1, burning: true };
+  const hit = judgeWaterImpact({ x: 1665, z: 295, q: 0.5 }, zone, {});
+  assert.deepEqual([hit.result, hit.contained, zone.intensity, zone.burning], ['PERFECT', true, 0, false]);
+  const partial = { x: 1660, z: 290, intensity: 1, burning: true };
+  const graze = judgeWaterImpact({ x: 1660 + 30, z: 290, q: 0.5 }, partial, {});
+  assert.deepEqual([graze.result, graze.contained, partial.intensity, partial.burning], ['HIT', false, 0.75, true]);
+});
 
 test('one release uses at most half a tank', () => {
   for (const water of [0.25, 0.4, 0.75, 1]) {
@@ -428,8 +437,8 @@ test('overheating removes four hull points per second', () => {
 test('thermal damage uses the strongest nearby burning front', () => {
   const plane = airborne();
   const result = applyThermalDamage(plane, [front(0.5, 220), front(0.2), front(1, 221)], emptyPerformance, 1);
-  near(result.fireHeat, 9);
-  near(plane.temp, 59.04275);
+  near(result.fireHeat, 6);
+  near(plane.temp, 58.30325);
 });
 
 test('cruise settles near 90 degrees and nearby fire pushes it into overheat', () => {
@@ -437,7 +446,7 @@ test('cruise settles near 90 degrees and nearby fire pushes it into overheat', (
   for (let tick = 0; tick < 200 * 60; tick++) applyThermalDamage(plane, [], emptyPerformance, dt);
   near(plane.temp, 90, 0.1);
   const fireZones = [front(0.5, 100)];
-  for (let tick = 0; tick < 10 * 60; tick++) applyThermalDamage(plane, fireZones, emptyPerformance, dt);
+  for (let tick = 0; tick < 15 * 60; tick++) applyThermalDamage(plane, fireZones, emptyPerformance, dt);
   assert.ok(plane.temp > 105);
 });
 
@@ -733,10 +742,13 @@ for (const [shot, scene] of [['cover', 'flight'], ['board', 'board'], ['scoop', 
   });
 }
 
-test('cover shows fuel 27, return 15 and DROP NOW with 12 displayed in reserve', () => {
-  const { fuel, returnPct, reservePct, advice } = predictReturnFuel(prepareShotState('cover', 19));
+test('cover shows fuel 84, return 15 and DROP NOW from the real burn formula', () => {
+  const state = prepareShotState('cover', 19);
+  const { fuel, returnPct, reservePct, advice } = predictReturnFuel(state);
   assert.deepEqual({ fuel, returnPct, reservePct, advice },
-    { fuel: 27, returnPct: 15, reservePct: 12, advice: 'DROP NOW' });
+    { fuel: 84, returnPct: 15, reservePct: 69, advice: 'DROP NOW' });
+  const elapsed = state.mission.timeLimit - state.mission.timeLeft;
+  near(state.plane.fuel, 100 - (0.10 + 0.20 * state.plane.throttle) * elapsed);
 });
 
 test('PINE 09 and 27 approaches stay low while terrain rises outside the valley', () => {
@@ -765,7 +777,7 @@ test('cover curtain lands at the F1 ring centre', () => {
   const [curtain] = plane.tankRelease;
   const wind = sampleRidgeWind(state);
   const { x0, y0, z0, gx, gz, elapsed } = curtain;
-  near(elapsed, 1.1);
+  near(elapsed, 1.2);
   assert.equal(sampleTerrainHeight(plane.x, plane.z), 12);
   assert.equal(waterKindAt(plane.x, plane.z), 'lake');
   near(plane.x, x0 + gx * elapsed);
@@ -824,6 +836,32 @@ test('DROP READY lights only when a new drop is possible and aimed inside the hi
   plane.refits.nozzle = 1;
   drawPilotHUD(ctx, state);
   assert.equal(lamp, '#FFD17A');
+  // A contained ash mark is no longer a target: aiming at it must not light DROP READY.
+  Object.assign(zone, { intensity: 0, burning: false, contained: true });
+  drawPilotHUD(ctx, state);
+  assert.equal(lamp, '#465361');
+});
+
+test('a takeoff roll that leaves the runway overruns instead of rolling on', () => {
+  const plane = createPlaneState(sorties[0]);
+  Object.assign(plane, { x: 1730, z: 0, throttle: 1, V: 60 });
+  const events = [];
+  for (let tick = 0; tick < 60 && events.at(-1)?.crash == null; tick++) {
+    events.push(stepAircraft(plane, neutral, calm, dt));
+  }
+  assert.deepEqual(events.at(-1).crash, { reason: 'OVERRUN' });
+  assert.ok(plane.x > runway.x1);
+});
+
+test('Tarn Isle shoreline matches the scoopable water boundary', () => {
+  for (const [x, z] of [[470, 96], [471, 96.78], [380, 180.5], [290, 100]]) {
+    assert.equal(waterKindAt(x, z), 'lake');
+    assert.equal(sampleTerrainHeight(x, z), 12);
+  }
+  for (const [x, z] of [[455, 96], [380, 120], [380, 96]]) {
+    assert.equal(waterKindAt(x, z), null);
+    assert.ok(sampleTerrainHeight(x, z) > 12);
+  }
 });
 
 test('a point ahead at camera height projects to the horizontal centre with pitch offset', () => {

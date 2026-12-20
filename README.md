@@ -24,6 +24,10 @@ Run `node serve.ts` from the repository root to serve `game/` statically, then o
 | P | Pause or resume |
 | Enter | Confirm, start, buy a refit, or continue |
 
+## Fighting the fire
+
+Each Space release drops up to half of the tank. A **PERFECT** drop (impact within 18 m of the fire line) knocks that front out; a **HIT** (within 40 m, 46 m with the spread nozzle) only removes a quarter of its intensity, and an unattended front keeps spreading until it reaches full strength. Flying within 220 m of a burning front pours heat into the engine, so a straight, low pass is safer than a long loiter. Two-front and three-front sorties reward one clean run along the line rather than circling each fire.
+
 ## The six sorties
 
 1. **First Alarm** — scoop Mirror Tarn, drop on the fire line on Tarn Isle, land PINE 09.

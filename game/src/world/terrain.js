@@ -3,7 +3,7 @@ export function sampleTerrainHeight(x, z) {
   const e = ellipseDistance(x, z, lake);
   if (e < 0.94) {
     const ei = ellipseDistance(x, z, island);
-    return waterLevel + island.height * (1 - smoothstep(0.45, 1, ei));
+    return waterLevel + island.height * (1 - smoothstep(0.45, 0.9, ei));
   }
   let h = waterLevel + 30 * smoothstep(0.94, 1.15, e);
 

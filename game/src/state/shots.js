@@ -1,6 +1,6 @@
 export function prepareShotState(shotName, seed = 19) {
   const sorties = createSixSorties();
-  const def = sorties[0];
+  const def = sorties[shotName === 'result' ? 3 : 0];
   const refits = { fuelEff: 0, cooling: 0, plating: 0, nozzle: 0 };
   const plane = createPlaneState(def, refits);
   const fireZones = def.zones.map(zone => ({
@@ -24,7 +24,7 @@ export function prepareShotState(shotName, seed = 19) {
   const state = {
     tick: 0, t: 0, seed, rng, scene: 'board', paused: false, frozen: true,
     caption: '6 SORTIES', shot: shotName, interactive: false, plane,
-    weather: createMountainWeather({ ...def, night: shotName === 'result' }, seed),
+    weather: createMountainWeather(def, seed),
     mission, progress, landing: null, outcome: null, sceneTime: 0, message: null,
   };
 
@@ -50,9 +50,9 @@ export function prepareShotState(shotName, seed = 19) {
     mission.timeLeft = 200;
     state.caption = 'TANK FULL';
     Object.assign(plane, { x: 90, y: 13.6, z: 110, V: 47, psi: 108, throttle: 0.35,
-      gear: 0, grounded: false, scooping: true, water: 1, fuel: 68, temp: 78 });
+      gear: 0, grounded: false, scooping: false, scoopSpray: 0.35, water: 1, fuel: 93.2, temp: 78 });
   } else if (shotName === 'result') {
-    setResult(state, fireZones[0]);
+    setResult(state);
   }
   state.t = plane.t = def.timeLimit - mission.timeLeft;
   state.tick = Math.round(state.t * 60);
@@ -75,10 +75,10 @@ function setCover(state, zone) {
   const { plane, mission } = state;
   state.t = mission.timeLimit - mission.timeLeft;
   Object.assign(plane, { y: 100, V: 52, psi: 66, theta: -2, phi: 10, w: -1.9,
-    throttle: 0.5, gear: 0, grounded: false, water: 0.5, fuel: 27.2, hull: 100, temp: 86 });
+    throttle: 0.5, gear: 0, grounded: false, water: 0.5, fuel: 84.2, hull: 100, temp: 86 });
   const h = plane.y - 12;
   const t = Math.sqrt(2 * h / 9.81);
-  const elapsed = 1.1;
+  const elapsed = 1.2;
   const heading = plane.psi * Math.PI / 180;
   const speed = plane.V * Math.cos(plane.theta * Math.PI / 180);
   const airX = speed * Math.sin(heading);
@@ -97,27 +97,30 @@ function setCover(state, zone) {
   mission.stats.drops = 1;
 }
 
-function setResult(state, zone) {
+function setResult(state) {
   const { plane, mission, progress } = state;
   const runway = createPineRunway();
   const contact = { x: 1250, z: 2.5, V: 78 / 1.94384, w: -1.8, phi: 1.5,
     theta: 1, psi: 92.5, gear: 1, stalled: false };
   Object.assign(plane, { x: contact.x, z: contact.z, psi: contact.psi, y: runway.y,
-    grounded: true, touchdownLocked: true, gear: 1, water: 0.5, fuel: 34.5, temp: 70 });
+    grounded: true, touchdownLocked: true, gear: 1, water: 0, fuel: 62.5, hull: 100, temp: 70 });
   state.landing = { ...judgeTouchdown(contact, runway), fuel: plane.fuel };
-  const impact = judgeWaterImpact({ x: zone.x, z: zone.z, q: 0.5 }, zone, progress.refits);
-  Object.assign(zone, { contained: impact.contained, hits: 1, lastResult: impact.result });
-  Object.assign(mission.stats, { drops: 1, hits: 1, perfects: 1 });
-  mission.streak = mission.bestStreak = 1;
-  mission.recentHits.push(zone.id);
+  for (const zone of mission.fireZones) {
+    const impact = judgeWaterImpact({ x: zone.x, z: zone.z, q: 0.5 }, zone, progress.refits);
+    Object.assign(zone, { contained: impact.contained, hits: 1, lastResult: impact.result });
+  }
+  mission.village.damage = 18.8;
+  Object.assign(mission.stats, { drops: 2, hits: 2, perfects: 2 });
+  mission.streak = mission.bestStreak = 2;
+  mission.recentHits.push(...mission.fireZones.map(zone => zone.id));
   mission.timeLeft = 96;
   const { score, grade, credits } = evaluateObjectives(state);
   state.scene = 'result';
-  state.caption = 'TOUCHDOWN · A';
+  state.caption = `TOUCHDOWN · ${grade}`;
   state.outcome = { success: true, score, grade, credits, medals: [], failReason: null };
   state.outcome.medals = awardFlightMedals(state).map(medal => ({ ...medal }));
   const medalIds = state.outcome.medals.map(medal => medal.id);
-  progress.records[0] = { bestScore: score, bestGrade: grade, medals: medalIds };
+  progress.records[mission.def.index] = { bestScore: score, bestGrade: grade, medals: medalIds };
   progress.credits = credits;
   progress.medalsAll = [...medalIds];
 }

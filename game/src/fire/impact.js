@@ -6,7 +6,7 @@ export function judgeWaterImpact(impact, zone, refits) {
   let points = 0;
   if (e <= 18) {
     result = 'PERFECT';
-    reduction = 0.5;
+    reduction = 1;
     points = 700;
   } else if (e <= hitRadius) {
     result = 'HIT';

@@ -80,8 +80,8 @@ export function createGameState(seed = Date.now() >>> 0) {
     medalsAll: medalIds(stored?.medalsAll),
   };
   for (const flag of Object.keys(progress.refits)) progress.refits[flag] = Number(stored?.refits?.[flag] === 1);
-  const state = { tick: 0, seed, rng, scene: 'board', frozen: false, caption: null, shot: null,
-    interactive: true, progress };
+  const state = { tick: 0, seed, rng, scene: 'board', frozen: false, caption: '6 SORTIES', captionTime: 0,
+    shot: null, interactive: true, progress };
   startSortie(state, 0);
   return state;
 }
@@ -102,7 +102,8 @@ export function startSortie(state, index) {
   state.plane = createPlaneState(def, state.progress.refits);
   state.plane.fireZones = fireZones;
   state.weather = createMountainWeather(def, state.seed);
-  Object.assign(state, { t: 0, paused: false, sceneTime: 0, landing: null, outcome: null, message: null, scoopHintTime: 0 });
+  Object.assign(state, { t: 0, paused: false, sceneTime: 0, landing: null, outcome: null, message: null,
+    scoopHintTime: 0, caption: null, captionTime: 0 });
 }
 
 export function saveProgress(state) {
@@ -195,6 +196,7 @@ function updateScene(state, input, dt) {
         saveProgress(state);
       } else {
         state.scene = 'board';
+        state.caption = '6 SORTIES';
       }
       break;
     }
@@ -244,16 +246,22 @@ function updateFlight(state, input, dt) {
     }
     mission.message = message;
   }
+  if (state.captionTime > 0 && (state.captionTime -= dt) <= 0) state.caption = null;
   if (drop.released) {
     mission.stats.drops++;
     message = 'WATER AWAY';
+    state.caption = 'WATER AWAY';
+    state.captionTime = 2.4;
   }
   if (scoop.filling) {
     mission.stats.scoops++;
     if (scoop.kind === 'pond') mission.stats.pondScoop = true;
   }
-  if (scoop.full) message = 'TANK FULL';
-  else if (scoop.earlyBreak) message = `EARLY BREAK — ${Math.round(plane.water * 100)}%`;
+  if (scoop.full) {
+    message = 'TANK FULL';
+    state.caption = 'TANK FULL';
+    state.captionTime = 1.4;
+  } else if (scoop.earlyBreak) message = `EARLY BREAK — ${Math.round(plane.water * 100)}%`;
   if (message) {
     if (state.scoopHintTime > 0 || input.scoopHint) mission.message = message;
     else state.message = message;
@@ -270,7 +278,7 @@ function updateFlight(state, input, dt) {
     state.outcome = failure(failed);
     enterResult(state);
   } else if (crash) {
-    state.outcome = failure(crash.reason === 'DITCH' ? 'DITCHED' : `CRASHED — ${crash.reason}`);
+    state.outcome = failure(crash.reason === 'DITCH' ? 'DITCHED' : crash.reason === 'OVERRUN' ? 'OVERRUN' : `CRASHED — ${crash.reason}`);
     state.scene = 'crash';
     state.sceneTime = 0;
   } else if (touchdown) {
@@ -318,6 +326,8 @@ function updateTouchdown(state, input, dt) {
   }
   const medals = awardFlightMedals(state);
   state.outcome = { success: true, score, grade, credits, medals, failReason: null };
+  state.caption = `TOUCHDOWN · ${grade}`;
+  state.captionTime = 0;
   const earned = medals.map(({ id }) => id);
   const record = progress.records[mission.def.index];
   if (score > record.bestScore) Object.assign(record, { bestScore: score, bestGrade: grade });
@@ -344,11 +354,21 @@ function failIfHullDepleted(state) {
 function enterResult(state) {
   state.scene = 'result';
   state.sceneTime = 0;
+  state.captionTime = 0;
+  if (!state.outcome?.success) state.caption = null;
 }
 
 function drawFlight(ctx, state) {
   const { plane, landing, scene, paused } = state;
   const camera = createChaseCamera(plane);
+  if (typeof state.cameraDistance === 'number' || typeof state.cameraHeight === 'number') {
+    const yaw = plane.psi * Math.PI / 180;
+    const distance = state.cameraDistance ?? 30, height = state.cameraHeight ?? 10;
+    camera.x = plane.x - distance * Math.sin(yaw);
+    camera.z = plane.z - distance * Math.cos(yaw);
+    camera.y = plane.y + height;
+  }
+  if (typeof state.cameraPitch === 'number') camera.pitch = state.cameraPitch * Math.PI / 180;
   if (typeof state.cameraYawOffset === 'number') camera.yaw += state.cameraYawOffset * Math.PI / 180;
   if (state.cameraFocal) camera.focal = state.cameraFocal;
   drawVolcanicLake(ctx, camera, state);

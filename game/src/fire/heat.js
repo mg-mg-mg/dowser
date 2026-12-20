@@ -2,7 +2,7 @@ export function applyThermalDamage(plane, fireZones, perf, dt) {
   let fireHeat = 0;
   for (const zone of fireZones) {
     if (zone.intensity > 0.05 && Math.hypot(zone.x - plane.x, zone.z - plane.z) <= 220) {
-      fireHeat = Math.max(fireHeat, 18 * zone.intensity);
+      fireHeat = Math.max(fireHeat, 12 * zone.intensity);
     }
   }
   const heatGain = 5 + 20 * plane.throttle - 0.10 * Math.max(0, plane.V - 45) + fireHeat;

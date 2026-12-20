@@ -46,12 +46,14 @@ export function stepAircraft(plane, input, wind, dt) {
   }
 
   const heading = plane.psi * radians;
+  let overrun = false;
   if (plane.grounded) {
     const acceleration = 6.5 * plane.throttle - 0.025 * plane.V - 0.55 - 6.5 * plane.brake;
     plane.V = clamp(plane.V + acceleration * dt, 0, 66);
     plane.x += plane.V * Math.sin(heading) * dt;
     plane.z += plane.V * Math.cos(heading) * dt;
     plane.y = sampleTerrainHeight(plane.x, plane.z);
+    if (!plane.touchdownLocked && !runway.isOnRunway(plane.x, plane.z)) overrun = true;
     if (!plane.touchdownLocked && plane.V >= 34 + 5 * plane.water && plane.theta >= 6 && plane.brake === 0) {
       plane.grounded = false;
       plane.y += 0.5;
@@ -71,13 +73,13 @@ export function stepAircraft(plane, input, wind, dt) {
   }
 
   let touchdown = null;
-  let crash = null;
+  let crash = overrun ? { reason: 'OVERRUN' } : null;
   const kind = plane.grounded ? null : waterKindAt(plane.x, plane.z);
   if (!plane.grounded && kind === null) {
     const ground = sampleTerrainHeight(plane.x, plane.z);
     if (plane.y <= ground) {
       const { x, z, V, w, phi, theta, psi, gear, stalled } = plane;
-      const result = judgeTouchdown({ x, z, V, w, phi, theta, psi, gear, stalled }, createPineRunway());
+      const result = judgeTouchdown({ x, z, V, w, phi, theta, psi, gear, stalled }, runway);
       if (result.ok) {
         plane.grounded = true;
         plane.y = ground;
@@ -117,10 +119,12 @@ export function createPlaneState(sortieDef, refits) {
     x, y, z, psi, V, water, fuel, grounded,
     hull: maxHull, maxHull, temp: 55, gear: 1, waterMax: 1,
     throttle: 0, brake: 0, theta: 0, phi: 0, w: 0, t: 0,
-    stalled: false, stallWarn: false, scooping: false, touchdownLocked: false,
+    stalled: false, stallWarn: false, scooping: false, scoopSpray: 0, touchdownLocked: false,
     refits: { ...refits }, tankRelease: [], fireZones: [],
   };
 }
+
+const runway = createPineRunway();
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));

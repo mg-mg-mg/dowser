@@ -11,6 +11,7 @@ export function scoopLakeWater(plane, input, dt) {
   const full = filling && plane.water >= 1;
   const earlyBreak = (filling || wasScooping) && plane.water >= 0.5 && input.pitchGoal > 2;
   const ditch = !filling && kind !== null && plane.y <= 12.3;
+  plane.scoopSpray = filling ? 0.45 : Math.max(0, (plane.scoopSpray ?? 0) - dt);
   plane.scooping = filling && !full && !earlyBreak;
   return { filling, full, earlyBreak, ditch, kind };
 }
